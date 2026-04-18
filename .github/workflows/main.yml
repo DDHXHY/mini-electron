@@ -1,0 +1,83 @@
+name: Electron最终裁剪版(保留扩展+音视频)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 获取编译工具
+        run: git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git
+
+      - name: 添加环境变量
+        run: echo "${{ github.workspace }}/depot_tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: 拉取Electron源码
+        run: |
+          set DEPOT_TOOLS_WIN_TOOLCHAIN=0
+          gclient config --name electron https://github.com/electron/electron.git
+          gclient sync --with_branch_heads --jobs 16
+
+      - name: 写入最终裁剪配置
+        run: |
+          mkdir src/electron/out/Final -Force
+          echo @"
+          import("//electron/build/args/official.gn")
+
+          is_debug = false
+          symbol_level = 0
+          is_official_build = true
+          enable_nacl = false
+
+          # 基础必需
+          enable_network_service = true
+          enable_websocket = true
+          enable_cookie = true
+          enable_storage = true
+          enable_javascript = true
+          enable_blink = true
+          enable_v8 = true
+
+          # 你要保留
+          enable_extensions = true
+          enable_media = true
+
+          # 全部裁剪（不影响Agent OS、不影响硬件扩展）
+          enable_webgl = false
+          enable_webgpu = false
+          enable_printing = false
+          enable_pdf = false
+          enable_devtools = false
+          enable_bluetooth = false
+          enable_usb = false
+          enable_nfc = false
+          enable_hid = false
+          enable_accessibility = false
+          "@ | Out-File -FilePath src/electron/out/Final/args.gn -Encoding utf8
+
+      - name: 生成编译项目
+        run: |
+          cd src/electron
+          gn gen out/Final
+
+      - name: 开始编译
+        run: |
+          cd src/electron
+          autoninja -C out/Final electron:electron_bin
+
+      - name: 打包输出
+        run: Compress-Archive -Path src/electron/out/Final/* -Destination electron-final.zip
+
+      - name: 上传成品
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-final
+          path: electron-final.zip
